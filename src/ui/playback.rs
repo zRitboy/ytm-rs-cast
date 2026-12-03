@@ -338,6 +338,20 @@ impl App {
         self.backend.request(Req::Lyrics(track.clone()));
     }
 
+    /// A Cast controller chose a track but has not explicitly asked it to play yet.
+    /// Keep it ready at its requested offset; the following `play` command starts it.
+    pub(super) fn hold_cast_current(&mut self, at: Duration) {
+        let Some(track) = self.current().cloned() else { return };
+        self.audio.send(AudioCmd::Stop);
+        self.audio.status.duration_ms.store(0, Ordering::Relaxed);
+        self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+        self.resume_at = Some(at);
+        self.resume_counts = true;
+        self.buffering = false;
+        self.request_art();
+        self.show_in_media(&track);
+    }
+
     /// Set the sleep timer, or call it off with `None`.
     pub(super) fn set_sleep(&mut self, sleep: Option<Sleep>) {
         self.sleep = sleep;

@@ -460,6 +460,9 @@ pub struct App {
     artist_pics: HashMap<String, Option<crate::discord::Badge>>,
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
+    cast: crate::cast::Receiver,
+    cast_enabled: bool,
+    cast_name: String,
     remote_enabled: bool,
     /// The Last.fm account scrobbles go to; a sign-in in progress and its outcome.
     lastfm_user: Option<String>,
@@ -967,6 +970,12 @@ pub struct App {
     tray_error: Option<String>,
     /// × has hidden the window behind the tray icon.
     in_tray: bool,
+    /// Startup requested a completely background-only instance. Kept until the
+    /// first frame so a restored eframe window state cannot make it flash onscreen.
+    start_hidden: bool,
+    /// Windows can send a `Raise` media-control event while registering the app.
+    /// A background receiver must not let that event surface its window.
+    ignore_os_raise: bool,
     /// Wayland: the minimized window has lost focus, so focus means it's back.
     tray_left_focus: bool,
     /// Closing for real (Quit from the tray, restart to update): don't hide.
@@ -1010,10 +1019,13 @@ impl App {
         language: Option<String>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
+        let start_hidden = std::env::var_os("YTM_START_HIDDEN").is_some();
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
+        let cast_enabled = get("cast_enabled").is_none_or(|v| v == "1");
+        let cast_name = crate::cast::clean_name(&get("cast_name").unwrap_or_default());
         let app_icon = crate::appicon::load(backend.data_dir());
         let offline_playlist_scope = backend.playlist_cache_scope();
         let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
@@ -1063,7 +1075,14 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let cast = crate::cast::Receiver::start(backend.data_dir(), cast_enabled, cast_name.clone(), {
+            let backend = backend.clone();
+            move || backend.wake()
+        });
         let mut app = Self {
+            cast,
+            cast_enabled,
+            cast_name,
             backend,
             audio,
             ch,
@@ -1240,6 +1259,8 @@ impl App {
             tray_failed: false,
             tray_error: None,
             in_tray: false,
+            start_hidden,
+            ignore_os_raise: start_hidden,
             tray_left_focus: false,
             exiting: false,
             window_hidden: false,
@@ -1881,6 +1902,13 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // `with_visible(false)` creates the native window hidden. Repeat it on
+        // the first frame because eframe may restore a previously saved visible
+        // state while initializing the viewport on Windows.
+        if self.start_hidden {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.start_hidden = false;
+        }
         pace::frame(ctx);
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
@@ -2550,6 +2578,8 @@ impl eframe::App for App {
         storage.set_string("discord_enabled", b(self.discord_enabled));
         storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
+        storage.set_string("cast_enabled", b(self.cast_enabled));
+        storage.set_string("cast_name", crate::cast::clean_name(&self.cast_name));
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
             storage.set_string("appearance", self.appearance.key().to_owned());

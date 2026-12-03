@@ -7,6 +7,10 @@ repository = "https://github.com/grapedjuice/ytm-rs"
 description = "Native YouTube Music client"
 
 [dependencies]
+httparse = "1"
+httpdate = "1"
+if-addrs = "0.15"
+socket2 = "0.6"
 anyhow = "1.0.104"
 base64 = "0.22.1"
 bytes = "1.12.1"

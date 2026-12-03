@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 // First: its tr! is used everywhere after.
 #[macro_use]
@@ -47,6 +47,7 @@ mod opus;
 mod preset;
 mod recognize;
 mod remote;
+mod cast;
 mod shader;
 mod sponsorblock;
 mod stream;
@@ -140,6 +141,10 @@ fn main() -> eframe::Result {
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
     let background = std::env::var_os("YTM_BACKGROUND").is_some();
+    // Used by the Windows startup helper: create the native window hidden from its
+    // first frame. Unlike YTM_BACKGROUND, this is a normal user session and keeps
+    // all playback, history and saved-window behaviour intact.
+    let start_hidden = std::env::var_os("YTM_START_HIDDEN").is_some();
     ui::init_titlebar(&data_dir());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("YT Music")
@@ -162,6 +167,9 @@ fn main() -> eframe::Result {
     // also for the moment a start minimized or in the tray shows before it goes there.
     if autostart::launched() {
         viewport = viewport.with_active(false);
+    }
+    if start_hidden {
+        viewport = viewport.with_visible(false);
     }
     let renderer = renderer::init(&data_dir());
     // Both, so each settles this run's choice.

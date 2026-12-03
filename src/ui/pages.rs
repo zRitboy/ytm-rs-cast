@@ -3572,6 +3572,38 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Connections, above Discord's sections (`presence::settings`).
 fn settings_connections(app: &mut App, ui: &mut Ui) {
+    settings_section(ui, tr!("settings-cast"), None, None, |ui| {
+        let was_enabled = app.cast_enabled;
+        setting_row(ui, tr!("settings-cast-enabled"), Some(tr!("settings-cast-enabled-desc")), |ui| {
+            toggle(ui, &mut app.cast_enabled, tr!("settings-cast-enabled"));
+        });
+        if app.cast_enabled != was_enabled {
+            app.cast.configure(app.cast_enabled, &app.cast_name);
+        }
+        divider(ui);
+        setting_row(ui, tr!("settings-cast-name"), Some(tr!("settings-cast-name-desc")), |ui| {
+            if pill(ui, tr!("settings-save"), None, false).clicked() {
+                app.cast_name = crate::cast::clean_name(&app.cast_name);
+                app.cast.configure(app.cast_enabled, &app.cast_name);
+            }
+        });
+        let response = super::text_field(ui, tr!("settings-cast-name"), &mut app.cast_name, false, crate::cast::DEFAULT_NAME);
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            app.cast_name = crate::cast::clean_name(&app.cast_name);
+            app.cast.configure(app.cast_enabled, &app.cast_name);
+        }
+        divider(ui);
+        let description = match app.cast.status() {
+            crate::cast::Status::Disabled => tr!("settings-cast-disabled").to_owned(),
+            crate::cast::Status::Starting => tr!("settings-cast-starting").to_owned(),
+            crate::cast::Status::Ready => tr!("settings-cast-ready").to_owned(),
+            crate::cast::Status::Connected(Some(name)) => tr!("settings-cast-connected", name = name),
+            crate::cast::Status::Connected(None) => tr!("settings-cast-connected-unknown").to_owned(),
+            crate::cast::Status::Error(error) => tr!("settings-cast-error", error = error),
+        };
+        setting_row(ui, tr!("settings-cast-status"), Some(&description), |_| {});
+    });
+    ui.add_space(14.0);
     let mut remote_enabled = app.remote_enabled;
     settings_section(ui, tr!("settings-connections"), None, None, |ui| {
         setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {

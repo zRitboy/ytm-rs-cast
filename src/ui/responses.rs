@@ -92,7 +92,11 @@ impl App {
                 MediaControlEvent::Next => self.next(),
                 MediaControlEvent::Previous => self.prev(),
                 // The window from the OS's media controls (KDE's, say; GNOME's use the .desktop file).
-                MediaControlEvent::Raise => self.show_window(ctx),
+                MediaControlEvent::Raise if !self.ignore_os_raise => self.show_window(ctx),
+                // Windows emits this while it registers the media session. When the
+                // receiver was launched by the background startup task, that must
+                // not defeat the hidden-start request.
+                MediaControlEvent::Raise => {}
                 MediaControlEvent::Quit => self.quit(ctx),
                 // As the Shuffle and Repeat buttons do (a jam guest can't shuffle); either
                 // way the widget hears back what the app has now.
@@ -134,6 +138,55 @@ impl App {
         if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
             self.left_from = self.current().map(|t| t.id.clone());
         }
+        while let Ok(command) = self.cast.commands.try_recv() {
+            use crate::cast::Command;
+            match command {
+                Command::Queue(ids, index, offset) => {
+                    // A controller sends the next track as a new playlist. Keep
+                    // playback going when the receiver was already playing; only
+                    // an initial/paused connection should wait for an explicit Play.
+                    let keep_playing = self.playing() || self.buffering;
+                    let tracks = ids.into_iter().map(|id| crate::model::Track {
+                        title: crate::cast::LOADING_TITLE.to_owned(), id, ..Default::default()
+                    }).collect();
+                    if self.queue.replace(tracks, index, None) {
+                        self.play_pending = None;
+                        self.recoveries = 0;
+                        if keep_playing {
+                            self.play_current_at(offset, true);
+                        } else {
+                            self.hold_cast_current(offset);
+                        }
+                    }
+                }
+                Command::Metadata { id, title, artist, art } => {
+                    if let Some(track) = self.queue.tracks.iter_mut().find(|track| track.id == id) {
+                        track.title = title;
+                        track.artists = vec![crate::model::Link { name: artist, id: None }];
+                        track.thumbs = art.map(|url| vec![crate::model::Thumb { url, width: 480, height: 360 }]).unwrap_or_default();
+                    }
+                    if self.current().is_some_and(|track| track.id == id) {
+                        let shown = self.current().cloned().unwrap();
+                        self.show_in_media(&shown);
+                        self.request_art();
+                    }
+                }
+                Command::Playing(on) if self.playing() != on => self.toggle(),
+                Command::Playing(_) => {}
+                Command::Seek(offset) => self.seek_to(offset),
+                Command::Volume(level) => self.audio.set_volume(level),
+                Command::Next => self.next(),
+                Command::Previous => self.prev(),
+            }
+        }
+        self.cast.publish(crate::cast::Playback {
+            id: self.current().map(|t| t.id.clone()).unwrap_or_default(),
+            needs_metadata: self.current().is_some_and(|t| t.title == crate::cast::LOADING_TITLE),
+            state: if self.buffering { 3 } else if self.playing() { 1 } else if self.current().is_some() { 2 } else { -1 },
+            position: self.audio.status.position().as_secs(),
+            duration: self.audio.status.duration().map(|v| v.as_secs()).unwrap_or(0),
+            volume: (self.audio.volume() * 100.).round() as u32,
+        });
         if self.buffering && self.audio.status.started(self.generation) {
             self.buffering = false;
             self.skip_streak = 0;
