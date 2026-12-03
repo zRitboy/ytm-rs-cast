@@ -972,7 +972,7 @@ pub struct App {
     in_tray: bool,
     /// Startup requested a completely background-only instance. Kept until the
     /// first frame so a restored eframe window state cannot make it flash onscreen.
-    start_hidden: bool,
+    cast_start_hidden: bool,
     /// Windows can send a `Raise` media-control event while registering the app.
     /// A background receiver must not let that event surface its window.
     ignore_os_raise: bool,
@@ -1019,7 +1019,7 @@ impl App {
         language: Option<String>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
-        let start_hidden = std::env::var_os("YTM_START_HIDDEN").is_some();
+        let cast_start_hidden = std::env::var_os("YTM_START_HIDDEN").is_some();
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
@@ -1259,8 +1259,8 @@ impl App {
             tray_failed: false,
             tray_error: None,
             in_tray: false,
-            start_hidden,
-            ignore_os_raise: start_hidden,
+            cast_start_hidden,
+            ignore_os_raise: cast_start_hidden,
             tray_left_focus: false,
             exiting: false,
             window_hidden: false,
@@ -1905,9 +1905,9 @@ impl eframe::App for App {
         // `with_visible(false)` creates the native window hidden. Repeat it on
         // the first frame because eframe may restore a previously saved visible
         // state while initializing the viewport on Windows.
-        if self.start_hidden {
+        if self.cast_start_hidden {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.start_hidden = false;
+            self.cast_start_hidden = false;
         }
         pace::frame(ctx);
         // Before anything is timed this frame: toasts and the recognize window expire here.
@@ -2862,8 +2862,10 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
 /// package or a Flatpak (which only say a new version is out): updates only apply there.
 /// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
-    static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
+    // This locally patched build must be upgraded by rebasing the Cast patch on
+    // a new upstream tag. The stock portable updater would replace the whole
+    // executable with an upstream build and silently remove the receiver.
+    false
 }
 
 pub fn fmt_time(secs: u32) -> String {

@@ -160,7 +160,7 @@ impl App {
                     }
                 }
                 Command::Metadata { id, title, artist, art } => {
-                    if let Some(track) = self.queue.tracks.iter_mut().find(|track| track.id == id) {
+                    if let Some(track) = self.queue.entries.iter_mut().map(|entry| &mut entry.track).find(|track| track.id == id) {
                         track.title = title;
                         track.artists = vec![crate::model::Link { name: artist, id: None }];
                         track.thumbs = art.map(|url| vec![crate::model::Thumb { url, width: 480, height: 360 }]).unwrap_or_default();
